@@ -771,6 +771,35 @@ if st.session_state.step == 1:
     with col2:
         st.markdown("#### 3. Master Ledger Template (Required)")
         uploaded_template = st.file_uploader(f"Upload {church_name}'s Last Completed Report Template (.xlsx)", type="xlsx")
+
+        # Or use a previously saved report from Google Drive as the template
+        if gdrive and _gcfg and st.session_state.google_tokens:
+            with st.expander("…or search a saved report on Google Drive"):
+                _tq = st.text_input("Search by name", key="drive_template_query", placeholder="e.g. 7 June 2026")
+                if st.button("Search Drive", key="drive_template_search", use_container_width=True):
+                    try:
+                        _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                        st.session_state.drive_template_results = gdrive.list_reports(_acc, name_query=_tq)
+                    except Exception as _e:
+                        st.error(f"Drive search failed: {_e}")
+                _res = st.session_state.get("drive_template_results")
+                if _res is not None and not _res:
+                    st.caption("No saved reports match that name.")
+                elif _res:
+                    _opts = {f["name"]: f for f in _res}
+                    _pick = st.selectbox("Matching reports", list(_opts.keys()), key="drive_template_pick")
+                    if st.button("Use this as template", key="drive_template_use", use_container_width=True):
+                        try:
+                            _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                            st.session_state.drive_template_bytes = gdrive.export_as_xlsx(_acc, _opts[_pick]["id"])
+                            st.session_state.drive_template_name = _pick + ".xlsx"
+                        except Exception as _e:
+                            st.error(f"Could not load that report: {_e}")
+                if st.session_state.get("drive_template_bytes") and not uploaded_template:
+                    st.info(f"Template from Drive: {st.session_state.drive_template_name}")
+                    if st.button("Clear Drive template", key="drive_template_clear"):
+                        st.session_state.drive_template_bytes = None
+                        st.rerun()
         
         # Validate template immediately when uploaded
         if uploaded_template is not None:
@@ -818,13 +847,15 @@ if st.session_state.step == 1:
             children_count = st.number_input("Children Attendance", min_value=0, value=0, step=1)
 
     if st.button("🚀 Process Uploads & Categorize", use_container_width=True):
-        if not uploaded_template:
-            st.error("Please upload last week's Excel template file.")
+        _drive_tpl = st.session_state.get("drive_template_bytes")
+        if not uploaded_template and not _drive_tpl:
+            st.error("Please upload last week's Excel template file, or pick one from Google Drive.")
         elif not uploaded_pdf and not img_contrib and not img_benev and not img_missions:
             st.error("Please upload at least one M-Pesa statement or Cash note image.")
         else:
             # Validate template file format before processing
-            template_ext = Path(uploaded_template.name).suffix.lower()
+            _tpl_name = uploaded_template.name if uploaded_template else st.session_state.drive_template_name
+            template_ext = Path(_tpl_name).suffix.lower()
             if template_ext not in ('.xlsx', '.xlsm', '.xltx', '.xltm'):
                 st.error(
                     f"❌ Invalid template format: **{template_ext}**\n\n"
@@ -837,7 +868,7 @@ if st.session_state.step == 1:
                     temp_dir = tempfile.gettempdir()
                     temp_template_path = os.path.join(temp_dir, f"{church_slug}_temp_template.xlsx")
                     with open(temp_template_path, "wb") as f:
-                        f.write(uploaded_template.getbuffer())
+                        f.write(uploaded_template.getbuffer() if uploaded_template else _drive_tpl)
 
                     st.session_state.temp_template_path = temp_template_path
                 st.session_state.report_date = report_date

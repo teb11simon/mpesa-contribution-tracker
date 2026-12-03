@@ -99,16 +99,21 @@ def upload_as_google_sheet(access_token: str, file_name: str, xlsx_bytes: bytes,
     return resp.json()
 
 
-def list_reports(access_token: str, page_size: int = 50) -> list:
+def list_reports(access_token: str, page_size: int = 50, name_query: str = "") -> list:
     """List Google Sheets the app has created in this user's Drive, newest first.
 
     With the drive.file scope, this only returns files the app created.
+    name_query, if given, keeps only sheets whose name contains that text.
     """
+    q = f"mimeType='{SHEET_MIME}' and trashed=false"
+    if name_query.strip():
+        safe = name_query.strip().replace("\\", "\\\\").replace("'", "\\'")
+        q += f" and name contains '{safe}'"
     resp = requests.get(
         FILES_URL,
         headers={"Authorization": f"Bearer {access_token}"},
         params={
-            "q": f"mimeType='{SHEET_MIME}' and trashed=false",
+            "q": q,
             "orderBy": "modifiedTime desc",
             "pageSize": page_size,
             "fields": "files(id,name,modifiedTime,webViewLink)",
