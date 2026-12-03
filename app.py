@@ -660,6 +660,37 @@ with st.sidebar:
         st.caption("Connect before building a report so it saves automatically.")
     else:
         st.success("Connected. Reports save automatically.")
+        with st.expander("📂 Past reports on Google Drive"):
+            if st.button("Load past reports", key="load_past_reports", use_container_width=True):
+                try:
+                    _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                    st.session_state.past_reports = gdrive.list_reports(_acc)
+                    st.session_state.past_report_bytes = None
+                except Exception as _e:
+                    st.error(f"Could not load reports: {_e}")
+            _past = st.session_state.get("past_reports")
+            if _past is not None and not _past:
+                st.caption("No reports saved to Drive yet.")
+            elif _past:
+                _names = {f"{f['name']}  ·  {f.get('modifiedTime', '')[:10]}": f for f in _past}
+                _choice = st.selectbox("Choose a report", list(_names.keys()), key="past_report_choice")
+                _f = _names[_choice]
+                st.link_button("Open in Google Sheets", _f.get("webViewLink", "https://sheets.google.com"), use_container_width=True)
+                if st.button("Prepare Excel download", key="prep_past_report", use_container_width=True):
+                    try:
+                        _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                        st.session_state.past_report_bytes = gdrive.export_as_xlsx(_acc, _f["id"])
+                        st.session_state.past_report_name = _f["name"] + ".xlsx"
+                    except Exception as _e:
+                        st.error(f"Could not download: {_e}")
+                if st.session_state.get("past_report_bytes"):
+                    st.download_button(
+                        "📥 Download .xlsx",
+                        data=st.session_state.past_report_bytes,
+                        file_name=st.session_state.past_report_name,
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
 
 def save_report_to_drive(show_success=True):
     """Upload the current report bytes to the signed-in user's Drive as a Google Sheet."""

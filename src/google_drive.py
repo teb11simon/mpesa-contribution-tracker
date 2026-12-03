@@ -99,6 +99,38 @@ def upload_as_google_sheet(access_token: str, file_name: str, xlsx_bytes: bytes,
     return resp.json()
 
 
+def list_reports(access_token: str, page_size: int = 50) -> list:
+    """List Google Sheets the app has created in this user's Drive, newest first.
+
+    With the drive.file scope, this only returns files the app created.
+    """
+    resp = requests.get(
+        FILES_URL,
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={
+            "q": f"mimeType='{SHEET_MIME}' and trashed=false",
+            "orderBy": "modifiedTime desc",
+            "pageSize": page_size,
+            "fields": "files(id,name,modifiedTime,webViewLink)",
+        },
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json().get("files", [])
+
+
+def export_as_xlsx(access_token: str, file_id: str) -> bytes:
+    """Download a Google Sheet as an .xlsx file."""
+    resp = requests.get(
+        f"{FILES_URL}/{file_id}/export",
+        headers={"Authorization": f"Bearer {access_token}"},
+        params={"mimeType": XLSX_MIME},
+        timeout=120,
+    )
+    resp.raise_for_status()
+    return resp.content
+
+
 def _json_bytes(obj) -> bytes:
     import json
     return json.dumps(obj).encode("utf-8")
