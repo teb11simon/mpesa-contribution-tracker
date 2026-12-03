@@ -21,6 +21,7 @@ try:
     from member_registry import MemberRegistry
     from ocr_processor import OCRProcessor, ImagePreprocessor
     from settings_manager import SettingsManager
+    import google_drive as gdrive
 except ImportError as e:
     st.error(f"CRITICAL ERROR: A module is missing: {e}")
 
@@ -624,6 +625,60 @@ if "report_date" not in st.session_state:
     st.session_state.report_date = datetime.now()
 if "attendance" not in st.session_state:
     st.session_state.attendance = {"men": 0, "women": 0, "children": 0}
+
+# ── Google Drive (per-user OAuth) ───────────────────────────────────────
+def _google_config():
+    """Return (client_id, client_secret, redirect_uri) from secrets, or None if not set."""
+    try:
+        return (
+            st.secrets["GOOGLE_CLIENT_ID"],
+            st.secrets["GOOGLE_CLIENT_SECRET"],
+            st.secrets["GOOGLE_REDIRECT_URI"],
+        )
+    except Exception:
+        return None
+
+# Handle the redirect back from Google: ?code=... in the URL
+if "google_tokens" not in st.session_state:
+    st.session_state.google_tokens = None
+_gcfg = _google_config()
+_code = st.query_params.get("code")
+if _code and _gcfg and gdrive and st.session_state.google_tokens is None:
+    try:
+        st.session_state.google_tokens = gdrive.exchange_code(_code, _gcfg[0], _gcfg[1], _gcfg[2])
+        st.query_params.clear()
+    except Exception as _e:
+        st.query_params.clear()
+        st.error(f"Google sign-in failed: {_e}")
+
+with st.sidebar:
+    st.markdown("### ☁️ Google Drive")
+    if not gdrive or not _gcfg:
+        st.caption("Not configured yet.")
+    elif st.session_state.google_tokens is None:
+        st.link_button("Connect Google Drive", gdrive.build_auth_url(_gcfg[0], _gcfg[2]), use_container_width=True)
+        st.caption("Connect before building a report so it saves automatically.")
+    else:
+        st.success("Connected. Reports save automatically.")
+
+def save_report_to_drive(show_success=True):
+    """Upload the current report bytes to the signed-in user's Drive as a Google Sheet."""
+    if not (gdrive and _gcfg and st.session_state.get("google_tokens") and st.session_state.get("report_bytes")):
+        return False
+    try:
+        _access = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+        _sheet = gdrive.upload_as_google_sheet(
+            _access,
+            st.session_state.report_filename.replace(".xlsx", ""),
+            st.session_state.report_bytes,
+        )
+        st.session_state.last_sheet_link = _sheet.get("webViewLink")
+        if show_success:
+            st.success(f"☁️ Saved to Google Drive as '{_sheet.get('name')}'.")
+        return True
+    except Exception as _e:
+        st.error(f"Could not save to Google Drive: {_e}. Try connecting again.")
+        return False
 if "categorized_df" not in st.session_state:
     st.session_state.categorized_df = None
 
@@ -1184,6 +1239,8 @@ elif st.session_state.step == 3:
                     st.session_state.report_bytes = report_bytes
                     st.session_state.report_filename = f"{church_name}_Contribution_Report_{report_dt.strftime('%b_%d_%Y')}.xlsx"
                     st.success("🎉 Report compiled successfully!")
+                    # Automatically save to Google Drive if the user connected it
+                    save_report_to_drive()
 
                 except Exception as e:
                     st.error(f"Error compiling Excel report: {e}")
@@ -1201,7 +1258,27 @@ elif st.session_state.step == 3:
             use_container_width=True
         )
 
+        # ── Save to Google Drive as a Google Sheet ──
+        st.markdown("#### ☁️ Save to Google Drive")
+        if not gdrive or not _gcfg:
+            st.info("Google Drive is not configured. Add GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URI to the app secrets.")
+        elif st.session_state.google_tokens is None:
+            st.link_button(
+                "Connect Google Drive",
+                gdrive.build_auth_url(_gcfg[0], _gcfg[2]),
+                use_container_width=True,
+            )
+            st.caption("Sign in with the Google account that should own the reports.")
+        else:
+            st.caption("Reports are saved automatically when built. Use this to save again.")
+            if st.button("📤 Save report to my Google Drive", use_container_width=True):
+                save_report_to_drive()
+            if st.session_state.get("last_sheet_link"):
+                st.link_button("Open last saved Sheet", st.session_state.last_sheet_link)
+
         if st.button("🔄 Start Over / Process New Report", use_container_width=True):
+            _keep = {"google_tokens": st.session_state.get("google_tokens")}
             st.session_state.clear()
+            st.session_state.update(_keep)
             st.session_state.step = 1
             st.rerun()
