@@ -642,14 +642,56 @@ def _google_config():
 if "google_tokens" not in st.session_state:
     st.session_state.google_tokens = None
 _gcfg = _google_config()
+
+# Saved Google connections live in Supabase (table google_connections, see
+# supabase_google_connections.sql), keyed by the logged-in user, so users stay
+# connected across logins. Only the service-role client can read this table.
+def _load_saved_google_token(user_id):
+    resp = get_supabase_admin().table("google_connections").select("refresh_token") \
+        .eq("user_id", user_id).maybe_single().execute()
+    return resp.data["refresh_token"] if resp and resp.data else None
+
+def _save_google_token(user_id, refresh_token):
+    get_supabase_admin().table("google_connections").upsert(
+        {"user_id": user_id, "refresh_token": refresh_token}
+    ).execute()
+
+def _delete_saved_google_token(user_id):
+    get_supabase_admin().table("google_connections").delete().eq("user_id", user_id).execute()
+
+_user_id = profile.get("id") if profile else None
 _code = st.query_params.get("code")
 if _code and _gcfg and gdrive and st.session_state.google_tokens is None:
     try:
-        st.session_state.google_tokens = gdrive.exchange_code(_code, _gcfg[0], _gcfg[1], _gcfg[2])
+        _tokens = gdrive.exchange_code(_code, _gcfg[0], _gcfg[1], _gcfg[2])
+        st.session_state.google_tokens = _tokens
+        if _user_id and _tokens.get("refresh_token"):
+            _save_google_token(_user_id, _tokens["refresh_token"])
         st.query_params.clear()
     except Exception as _e:
         st.query_params.clear()
         st.error(f"Google sign-in failed: {_e}")
+
+# Restore a saved connection once per login session
+if (_user_id and _gcfg and gdrive and st.session_state.google_tokens is None
+        and not st.session_state.get("google_restore_tried")):
+    st.session_state.google_restore_tried = True
+    try:
+        _saved = _load_saved_google_token(_user_id)
+        if _saved:
+            st.session_state.google_tokens = gdrive.refresh_access_token(
+                {"refresh_token": _saved}, _gcfg[0], _gcfg[1]
+            ) | {"refresh_token": _saved}
+    except Exception as _e:
+        import requests as _requests
+        _status = getattr(getattr(_e, "response", None), "status_code", None)
+        # Google rejected the saved token (revoked or expired): forget it so the user reconnects.
+        # Other errors (network, Supabase down) keep the saved connection.
+        if isinstance(_e, _requests.HTTPError) and _status in (400, 401):
+            try:
+                _delete_saved_google_token(_user_id)
+            except Exception:
+                pass
 
 with st.sidebar:
     st.markdown("### ☁️ Google Drive")
@@ -660,6 +702,15 @@ with st.sidebar:
         st.caption("Connect before building a report so it saves automatically.")
     else:
         st.success("Connected. Reports save automatically.")
+        if st.button("Disconnect Google Drive", key="google_disconnect", use_container_width=True):
+            try:
+                if _user_id:
+                    _delete_saved_google_token(_user_id)
+            except Exception as _e:
+                st.error(f"Could not remove the saved connection: {_e}")
+            st.session_state.google_tokens = None
+            st.session_state.past_reports = None
+            st.rerun()
         with st.expander("📂 Past reports on Google Drive"):
             if st.button("Load past reports", key="load_past_reports", use_container_width=True):
                 try:
