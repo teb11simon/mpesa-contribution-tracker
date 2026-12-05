@@ -40,7 +40,9 @@ function openPicker() {
   if (!token || !apiKey) { setMsg("Google Drive is not connected."); return; }
   google.picker.Picker; // ensure loaded
   const picker = new google.picker.PickerBuilder()
-    .addView(new google.picker.DocsView().setIncludeFolders(false))
+    .addView(new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS)
+      .setIncludeFolders(false)
+      .setMimeTypes("application/vnd.google-apps.spreadsheet"))
     .setOAuthToken(token)
     .setDeveloperKey(apiKey)
     .setCallback(function (data) {
