@@ -12,7 +12,9 @@ AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
 FILES_URL = "https://www.googleapis.com/drive/v3/files"
-SCOPE = "https://www.googleapis.com/auth/drive.file"
+# drive.file: create and update the reports the app saves.
+# drive.readonly: list and read the user's existing Google Sheets.
+SCOPE = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly"
 SHEET_MIME = "application/vnd.google-apps.spreadsheet"
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
@@ -132,20 +134,6 @@ def export_as_xlsx(access_token: str, file_id: str) -> bytes:
         params={"mimeType": XLSX_MIME},
         timeout=120,
     )
-    resp.raise_for_status()
-    return resp.content
-
-
-def download_picked_file(access_token: str, file_id: str, mime_type: str) -> bytes:
-    """Download a file the user picked with Google Picker, as .xlsx bytes.
-
-    Google Sheets are exported to .xlsx. Uploaded .xlsx files are downloaded as-is.
-    Picker grants the app access to the picked file under drive.file.
-    """
-    headers = {"Authorization": f"Bearer {access_token}"}
-    if mime_type == SHEET_MIME:
-        return export_as_xlsx(access_token, file_id)
-    resp = requests.get(f"{FILES_URL}/{file_id}", headers=headers, params={"alt": "media"}, timeout=120)
     resp.raise_for_status()
     return resp.content
 

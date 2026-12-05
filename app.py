@@ -28,10 +28,6 @@ try:
     from ocr_processor import OCRProcessor, ImagePreprocessor
     from settings_manager import SettingsManager
     import google_drive as gdrive
-    import streamlit.components.v1 as components
-    _picker_component = components.declare_component(
-        "drive_picker", path=str(Path(__file__).parent / "drive_picker")
-    )
 except ImportError as e:
     st.error(f"CRITICAL ERROR: A module is missing: {e}")
 
@@ -832,62 +828,38 @@ if st.session_state.step == 1:
         st.markdown("#### 3. Master Ledger Template (Required)")
         uploaded_template = st.file_uploader(f"Upload {church_name}'s Last Completed Report Template (.xlsx)", type="xlsx")
 
-        # Or use a previously saved report from Google Drive as the template
+        # Google Drive: choose a Google Sheet from a scrollable list to use as the template
         if gdrive and _gcfg and st.session_state.google_tokens:
-            st.markdown("**Pick a report from Google Drive** (any spreadsheet or .xlsx in your Drive)")
-            try:
-                _pick_key = st.secrets["GOOGLE_PICKER_API_KEY"]
-            except Exception:
-                _pick_key = None
-            if not _pick_key:
-                st.info("Add GOOGLE_PICKER_API_KEY to the app secrets to enable the Drive file picker.")
-            else:
+            st.markdown("**Use a Google Sheet from your Drive as the template**")
+            _tq = st.text_input("Filter by name", key="drive_template_query", placeholder="e.g. 7 June 2026")
+            if st.button("Load my Google Sheets", key="drive_template_search", use_container_width=True):
                 try:
-                    _acc_for_picker = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                    _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                    st.session_state.drive_template_results = gdrive.list_reports(_acc, page_size=200, name_query=_tq)
                 except Exception as _e:
-                    _acc_for_picker = None
-                    st.error(f"Google Drive session problem: {_e}. Try disconnecting and connecting again.")
-                if _acc_for_picker:
-                    _picked = _picker_component(token=_acc_for_picker, api_key=_pick_key, key="drive_picker", default=None)
-                    if _picked and _picked.get("nonce") != st.session_state.get("last_picker_nonce"):
-                        st.session_state.last_picker_nonce = _picked.get("nonce")
-                        try:
-                            st.session_state.drive_template_bytes = gdrive.download_picked_file(
-                                _acc_for_picker, _picked["id"], _picked.get("mimeType", "")
-                            )
-                            _nm = _picked.get("name", "report")
-                            st.session_state.drive_template_name = _nm if _nm.lower().endswith(".xlsx") else _nm + ".xlsx"
-                        except Exception as _e:
-                            st.error(f"Could not load that file: {_e}")
-                    if st.session_state.get("drive_template_bytes") and not uploaded_template:
-                        st.info(f"Template from Drive: {st.session_state.drive_template_name}")
-
-            with st.expander("…or search a saved report on Google Drive"):
-                _tq = st.text_input("Search by name", key="drive_template_query", placeholder="e.g. 7 June 2026")
-                if st.button("Search Drive", key="drive_template_search", use_container_width=True):
-                    try:
-                        _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
-                        st.session_state.drive_template_results = gdrive.list_reports(_acc, name_query=_tq)
-                    except Exception as _e:
-                        st.error(f"Drive search failed: {_e}")
-                _res = st.session_state.get("drive_template_results")
-                if _res is not None and not _res:
-                    st.caption("No saved reports match that name.")
-                elif _res:
-                    _opts = {f["name"]: f for f in _res}
-                    _pick = st.selectbox("Matching reports", list(_opts.keys()), key="drive_template_pick")
-                    if st.button("Use this as template", key="drive_template_use", use_container_width=True):
-                        try:
-                            _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
-                            st.session_state.drive_template_bytes = gdrive.export_as_xlsx(_acc, _opts[_pick]["id"])
-                            st.session_state.drive_template_name = _pick + ".xlsx"
-                        except Exception as _e:
-                            st.error(f"Could not load that report: {_e}")
-                if st.session_state.get("drive_template_bytes") and not uploaded_template:
-                    st.info(f"Template from Drive: {st.session_state.drive_template_name}")
-                    if st.button("Clear Drive template", key="drive_template_clear"):
-                        st.session_state.drive_template_bytes = None
-                        st.rerun()
+                    st.error(f"Could not load your Google Sheets: {_e}")
+            _res = st.session_state.get("drive_template_results")
+            if _res is not None and not _res:
+                st.caption("No Google Sheets match.")
+            elif _res:
+                st.caption(f"{len(_res)} Google Sheet(s). Scroll the list and click Use.")
+                with st.container(height=260):
+                    for _i, _f in enumerate(_res):
+                        _c1, _c2 = st.columns([4, 1])
+                        _c1.write(f"**{_f['name']}**")
+                        _c1.caption((_f.get("modifiedTime") or "")[:10])
+                        if _c2.button("Use", key=f"drive_use_{_i}"):
+                            try:
+                                _acc = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                                st.session_state.drive_template_bytes = gdrive.export_as_xlsx(_acc, _f["id"])
+                                st.session_state.drive_template_name = _f["name"] + ".xlsx"
+                            except Exception as _e:
+                                st.error(f"Could not load that report: {_e}")
+            if st.session_state.get("drive_template_bytes") and not uploaded_template:
+                st.info(f"Template from Drive: {st.session_state.drive_template_name}")
+                if st.button("Clear Drive template", key="drive_template_clear"):
+                    st.session_state.drive_template_bytes = None
+                    st.rerun()
         
         # Validate template immediately when uploaded
         if uploaded_template is not None:
