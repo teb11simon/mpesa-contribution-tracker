@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 0; }
+  button {
+    width: 100%; padding: 0.5rem 0.75rem; border: 1px solid #d0d5dd; border-radius: 0.5rem;
+    background: #fff; cursor: pointer; font-size: 0.95rem;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  #msg { font-size: 0.8rem; color: #667085; margin-top: 0.25rem; }
+</style>
+</head>
+<body>
+<button id="open" disabled>Pick a report from Google Drive</button>
+<div id="msg"></div>
+<script>
+// Minimal Streamlit component: receives args from Python, opens the Google Picker,
+// and sends the chosen file back with Streamlit.setComponentValue.
+let args = {};
+
+function send(type, data) {
+  window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data), "*");
+}
+function setValue(value) {
+  send("streamlit:setComponentValue", { value: value, dataType: "json" });
+}
+function setHeight() {
+  send("streamlit:setFrameHeight", { height: document.body.scrollHeight + 4 });
+}
+function setMsg(text) {
+  document.getElementById("msg").textContent = text || "";
+  setHeight();
+}
+
+function openPicker() {
+  const token = args.token;
+  const apiKey = args.api_key;
+  if (!token || !apiKey) { setMsg("Google Drive is not connected."); return; }
+  google.picker.Picker; // ensure loaded
+  const picker = new google.picker.PickerBuilder()
+    .addView(new google.picker.DocsView().setIncludeFolders(false))
+    .setOAuthToken(token)
+    .setDeveloperKey(apiKey)
+    .setCallback(function (data) {
+      if (data.action === google.picker.Action.PICKED && data.docs && data.docs.length) {
+        const doc = data.docs[0];
+        setValue({ id: doc.id, name: doc.name, mimeType: doc.mimeType, nonce: Date.now() });
+        setMsg("Selected: " + doc.name);
+      }
+    })
+    .build();
+  picker.setVisible(true);
+}
+
+function loadPickerLibrary() {
+  const s = document.createElement("script");
+  s.src = "https://apis.google.com/js/api.js";
+  s.onload = function () {
+    gapi.load("picker", { callback: function () {
+      document.getElementById("open").disabled = false;
+      setMsg("");
+    }});
+  };
+  s.onerror = function () { setMsg("Could not load Google Picker."); };
+  document.head.appendChild(s);
+}
+
+document.getElementById("open").addEventListener("click", openPicker);
+
+window.addEventListener("message", function (event) {
+  if (event.data && event.data.type === "streamlit:render") {
+    args = event.data.args || {};
+    if (!window._pickerLoaded) { window._pickerLoaded = true; loadPickerLibrary(); }
+    setHeight();
+  }
+});
+
+// Tell Streamlit we're ready to receive arguments
+send("streamlit:componentReady", { apiVersion: 1 });
+setHeight();
+</script>
+</body>
+</html>

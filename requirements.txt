@@ -10,8 +10,8 @@ pdfplumber>=0.10.0
 # OCR (Tesseract - good for printed text)
 pytesseract>=0.3.10
 
-# OCR (EasyOCR - deep learning, excellent for handwriting, recommended)
-easyocr>=1.7
+# OCR (EasyOCR removed: PyTorch is too large for free hosting. Google Vision is used instead, via plain HTTPS, so no package is needed.)
+# easyocr>=1.7
 
 # Optional: Google Cloud Vision API
 # Uncomment if you want to use Google Vision API instead of Tesseract/EasyOCR

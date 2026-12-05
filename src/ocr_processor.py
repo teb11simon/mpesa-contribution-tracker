@@ -150,28 +150,45 @@ class OCRProcessor:
         return '\n'.join(lines)
 
     def _extract_text_google_vision(self, image_path: str) -> str:
-        """Extract text using Google Cloud Vision API"""
-        try:
-            from google.cloud import vision
-        except ImportError:
-            raise ImportError(
-                "Google Cloud Vision required. Install with:\n"
-                "pip install google-cloud-vision\n"
-                "Also set GOOGLE_APPLICATION_CREDENTIALS environment variable"
+        """Extract text using the Google Cloud Vision REST API with an API key.
+
+        Uses plain HTTPS (requests), so no Google client library or credentials file
+        is needed. The key is read from the GOOGLE_VISION_API_KEY environment variable.
+        """
+        import base64
+        import os
+        import requests
+
+        api_key = os.environ.get("GOOGLE_VISION_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                "Google Vision API key not set. Add GOOGLE_VISION_API_KEY to the app secrets."
             )
 
-        client = vision.ImageAnnotatorClient()
-
         with open(image_path, 'rb') as image_file:
-            content = image_file.read()
+            content = base64.b64encode(image_file.read()).decode("ascii")
 
-        image = vision.Image(content=content)
-        response = client.document_text_detection(image=image)
+        body = {
+            "requests": [{
+                "image": {"content": content},
+                "features": [{"type": "DOCUMENT_TEXT_DETECTION"}],
+                "imageContext": {"languageHints": ["en"]},
+            }]
+        }
+        # Key goes in a header, not the URL, so it doesn't show up in error messages or logs
+        resp = requests.post(
+            "https://vision.googleapis.com/v1/images:annotate",
+            headers={"x-goog-api-key": api_key},
+            json=body,
+            timeout=60,
+        )
+        resp.raise_for_status()
+        result = resp.json()["responses"][0]
 
-        if response.error.message:
-            raise Exception(f"Google Vision API Error: {response.error.message}")
+        if "error" in result:
+            raise RuntimeError(f"Google Vision API error: {result['error'].get('message', 'unknown')}")
 
-        return response.full_text_annotation.text
+        return result.get("fullTextAnnotation", {}).get("text", "")
 
     def _parse_contribution_text(self, text: str) -> List[ContributionEntry]:
         """

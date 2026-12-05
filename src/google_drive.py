@@ -136,6 +136,20 @@ def export_as_xlsx(access_token: str, file_id: str) -> bytes:
     return resp.content
 
 
+def download_picked_file(access_token: str, file_id: str, mime_type: str) -> bytes:
+    """Download a file the user picked with Google Picker, as .xlsx bytes.
+
+    Google Sheets are exported to .xlsx. Uploaded .xlsx files are downloaded as-is.
+    Picker grants the app access to the picked file under drive.file.
+    """
+    headers = {"Authorization": f"Bearer {access_token}"}
+    if mime_type == SHEET_MIME:
+        return export_as_xlsx(access_token, file_id)
+    resp = requests.get(f"{FILES_URL}/{file_id}", headers=headers, params={"alt": "media"}, timeout=120)
+    resp.raise_for_status()
+    return resp.content
+
+
 def _json_bytes(obj) -> bytes:
     import json
     return json.dumps(obj).encode("utf-8")

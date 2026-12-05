@@ -13,6 +13,12 @@ src_path = Path(__file__).parent / "src"
 if str(src_path) not in sys.path:
     sys.path.insert(0, str(src_path))
 
+# Make the Google Vision key available to src/ocr_processor.py (reads it from the environment)
+try:
+    os.environ.setdefault("GOOGLE_VISION_API_KEY", st.secrets["GOOGLE_VISION_API_KEY"])
+except Exception:
+    pass
+
 try:
     from mpesa_parser import MpesaParser, Transaction
     from excel_generator import ExcelGenerator
@@ -22,6 +28,10 @@ try:
     from ocr_processor import OCRProcessor, ImagePreprocessor
     from settings_manager import SettingsManager
     import google_drive as gdrive
+    import streamlit.components.v1 as components
+    _picker_component = components.declare_component(
+        "drive_picker", path=str(Path(__file__).parent / "drive_picker")
+    )
 except ImportError as e:
     st.error(f"CRITICAL ERROR: A module is missing: {e}")
 
@@ -804,11 +814,10 @@ if st.session_state.step == 1:
         # OCR Engine selector
         ocr_choice = st.selectbox(
             "OCR Engine for Handwriting",
-            options=["tesseract", "easyocr", "google_vision"],
+            options=["google_vision", "tesseract"],
             index=0,
-            help="tesseract = good for printed text (free, local, works on Streamlit Cloud)\n"
-                 "easyocr = best for handwriting (free, local, requires >1GB RAM)\n"
-                 "google_vision = cloud-based (requires API key)"
+            help="google_vision = reads handwriting well (cloud, free up to 1,000 images/month)\n"
+                 "tesseract = printed text only, runs locally with no API"
         )
         if "ocr_backend" not in st.session_state or st.session_state.ocr_backend != ocr_choice:
             st.session_state.ocr_backend = ocr_choice
@@ -825,6 +834,34 @@ if st.session_state.step == 1:
 
         # Or use a previously saved report from Google Drive as the template
         if gdrive and _gcfg and st.session_state.google_tokens:
+            st.markdown("**Pick a report from Google Drive** (any spreadsheet or .xlsx in your Drive)")
+            try:
+                _pick_key = st.secrets["GOOGLE_PICKER_API_KEY"]
+            except Exception:
+                _pick_key = None
+            if not _pick_key:
+                st.info("Add GOOGLE_PICKER_API_KEY to the app secrets to enable the Drive file picker.")
+            else:
+                try:
+                    _acc_for_picker = gdrive.valid_access_token(st.session_state.google_tokens, _gcfg[0], _gcfg[1])
+                except Exception as _e:
+                    _acc_for_picker = None
+                    st.error(f"Google Drive session problem: {_e}. Try disconnecting and connecting again.")
+                if _acc_for_picker:
+                    _picked = _picker_component(token=_acc_for_picker, api_key=_pick_key, key="drive_picker", default=None)
+                    if _picked and _picked.get("nonce") != st.session_state.get("last_picker_nonce"):
+                        st.session_state.last_picker_nonce = _picked.get("nonce")
+                        try:
+                            st.session_state.drive_template_bytes = gdrive.download_picked_file(
+                                _acc_for_picker, _picked["id"], _picked.get("mimeType", "")
+                            )
+                            _nm = _picked.get("name", "report")
+                            st.session_state.drive_template_name = _nm if _nm.lower().endswith(".xlsx") else _nm + ".xlsx"
+                        except Exception as _e:
+                            st.error(f"Could not load that file: {_e}")
+                    if st.session_state.get("drive_template_bytes") and not uploaded_template:
+                        st.info(f"Template from Drive: {st.session_state.drive_template_name}")
+
             with st.expander("…or search a saved report on Google Drive"):
                 _tq = st.text_input("Search by name", key="drive_template_query", placeholder="e.g. 7 June 2026")
                 if st.button("Search Drive", key="drive_template_search", use_container_width=True):
